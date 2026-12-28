@@ -46,7 +46,13 @@ export const nativeConfigSecretBridge = {
 export const nativeMcpTokens = keystoreTokens(invoke);
 
 export function loadStored() {
-  return loadAndAccumulateLegacyConfig(kv, CONFIG_KEY, pendingLegacyConfigSecrets, {});
+  const cfg = loadAndAccumulateLegacyConfig(kv, CONFIG_KEY, pendingLegacyConfigSecrets, {});
+  if (!cfg.hinglishDefaultApplied) {
+    cfg.hinglishDefaultApplied = true;
+    if (!cfg.speechLanguages || cfg.speechLanguages === "en") cfg.speechLanguages = "en-hi";
+    savePublicConfig(kv, CONFIG_KEY, cfg);
+  }
+  return cfg;
 }
 export function saveStored(cfg) {
   savePublicConfig(kv, CONFIG_KEY, cfg);
