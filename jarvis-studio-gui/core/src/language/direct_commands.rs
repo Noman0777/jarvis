@@ -46,7 +46,7 @@ pub enum DirectCommand {
 }
 
 /// "Call …" words that are not someone to call, or that make it a request for later.
-const NOT_A_NAME: &str = r"^(?:it|me|us|them|him|her|back|off|that|this|the|a|an|someone|somebody|anyone)$|^(?:later|tomorrow|tonight|when|after|before|at|in|and|then|about|if|of|for)$";
+const NOT_A_NAME: &str = r"^(?:it|me|us|them|him|her|back|off|that|this|the|a|an|someone|somebody|anyone|mujhe|mujhy|use|usse|kisi|koi)$|^(?:later|tomorrow|tonight|when|after|before|at|in|and|then|about|if|of|for|kal|baad|phir)$";
 
 /// The longest timer the Clock app takes (a signed 32-bit count of seconds).
 const MAX_TIMER_SECONDS: u64 = 2_147_483_647;
@@ -401,10 +401,23 @@ fn unwrap_politeness(text: &str) -> String {
     said
 }
 
-/// "call Mum", "dial my mom on WhatsApp": up to three words that make a name.
+/// "call Mum", "dial my mom on WhatsApp", Hinglish "Ahmed ko call karo",
+/// "Ahmed ko whatsapp par call karo": up to three words that make a name.
 fn call(said: &str) -> Option<DirectCommand> {
-    let m = js::re(r"^(?:call|dial) (?:my )?(.+?)( on whatsapp)?$", "i").captures(said)?;
-    let who = m.get(1)?.as_str();
+    let (who, whatsapp) =
+        if let Some(m) = js::re(r"^(?:call|dial) (?:my )?(.+?)( on whatsapp)?$", "i").captures(said)
+        {
+            (m.get(1)?.as_str(), m.get(2).is_some())
+        } else if let Some(m) = js::re(
+            r"^(.+?) ko (whatsapp (?:par|pe) )?(?:call|phone) (?:karo|kar do|milao)$",
+            "i",
+        )
+        .captures(said)
+        {
+            (m.get(1)?.as_str(), m.get(2).is_some())
+        } else {
+            return None;
+        };
     let words: Vec<&str> = who.split(' ').collect();
     let not_a_name = |w: &&str| {
         !js::test(r"^[\p{L}\d'+-]+$", "u", w) || js::test(NOT_A_NAME, "", &w.to_lowercase())
@@ -414,11 +427,7 @@ fn call(said: &str) -> Option<DirectCommand> {
     }
     Some(DirectCommand::CallContact {
         to: who.to_owned(),
-        app: if m.get(2).is_some() {
-            "whatsapp"
-        } else {
-            "phone"
-        },
+        app: if whatsapp { "whatsapp" } else { "phone" },
     })
 }
 
@@ -512,6 +521,16 @@ mod tests {
                 "call_contact",
                 json!({"to": "Mum", "app": "phone"}),
             ),
+            (
+                "Ahmed ko call karo",
+                "call_contact",
+                json!({"to": "Ahmed", "app": "phone"}),
+            ),
+            (
+                "Ahmed ko whatsapp par call karo",
+                "call_contact",
+                json!({"to": "Ahmed", "app": "whatsapp"}),
+            ),
         ] {
             assert_eq!(
                 parsed(input),
@@ -539,6 +558,8 @@ mod tests {
             "set an alarm for 7:75 am",
             "pause",
             "can you call me later?",
+            "mujhe call karo",
+            "Ahmed ko kal call karo",
         ] {
             assert_eq!(parsed(input), None, "{input}");
         }
@@ -582,6 +603,10 @@ mod tests {
                     device("flashlight_on"),
                     json!(["set_volume", {"level": 40}]),
                 ],
+            ),
+            (
+                "torch jalao aur awaaz kam karo",
+                vec![device("flashlight_on"), device("volume_down")],
             ),
             (
                 "Open Spotify and turn the volume up",
