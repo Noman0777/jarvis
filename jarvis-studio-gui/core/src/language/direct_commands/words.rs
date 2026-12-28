@@ -55,11 +55,15 @@ const FILLER: &[&str] = &[
     "please", "pls", "plz", "kindly", "now", "just", "quickly", "quick", "jarvis", "hey", "hi",
     "ok", "okay", "thanks", "thank", "you", "can", "could", "would", "will", "sir", "the", "a",
     "an", "my", "me", "for", "to", "up", "again",
+    // Hinglish words that never change what a command does.
+    "zara", "abhi", "jaldi", "foran", "yaar", "acha", "bhai", "mera", "meri", "mere", "mujhe",
+    "mujhy", "ko", "ka", "ki", "ke", "par", "pe", "karo", "kar",
 ];
 
 /// Runs of words that never change what a command does. "On my phone" would otherwise read
 /// as a switch's "on".
 const FILLER_PHRASES: &[&str] = &[
+    "kar do",
     "go ahead and",
     "go ahead",
     "right now",
@@ -197,17 +201,57 @@ const TENS: [&str; 8] = [
 ];
 
 fn unit_word(w: &str) -> Option<u32> {
-    UNITS
-        .iter()
-        .position(|u| *u == w)
-        .and_then(|n| u32::try_from(n).ok())
+    // Urdu number words as said in Hinglish ("paanch minute", "saat baje").
+    let urdu = match w {
+        "ek" => Some(1),
+        "do" => Some(2),
+        "teen" => Some(3),
+        "char" => Some(4),
+        "paanch" | "panch" => Some(5),
+        "chhe" | "cheh" => Some(6),
+        "saat" => Some(7),
+        "aath" => Some(8),
+        "nau" => Some(9),
+        "das" => Some(10),
+        "gyarah" => Some(11),
+        "barah" => Some(12),
+        "terah" => Some(13),
+        "chaudah" => Some(14),
+        "pandrah" => Some(15),
+        "solah" => Some(16),
+        "satrah" => Some(17),
+        "atharah" => Some(18),
+        "unnees" | "unnis" => Some(19),
+        _ => None,
+    };
+    urdu.or_else(|| {
+        UNITS
+            .iter()
+            .position(|u| *u == w)
+            .and_then(|n| u32::try_from(n).ok())
+    })
 }
 
 fn tens_word(w: &str) -> Option<u32> {
-    TENS.iter()
-        .position(|t| *t == w)
-        .and_then(|n| u32::try_from(n).ok())
-        .map(|n| (n + 2) * 10)
+    // "bees" 20 … "nabbe" 90. Compound Urdu numbers are single words
+    // ("pachees" 25) and are left to the model rather than guessed.
+    let urdu = match w {
+        "bees" => Some(20),
+        "tees" => Some(30),
+        "chalees" | "chalis" => Some(40),
+        "pachaas" | "pachas" => Some(50),
+        "saath" => Some(60),
+        "sattar" => Some(70),
+        "assi" => Some(80),
+        "nabbe" | "navve" => Some(90),
+        _ => None,
+    };
+    urdu.or_else(|| {
+        TENS.iter()
+            .position(|t| *t == w)
+            .and_then(|n| u32::try_from(n).ok())
+            .map(|n| (n + 2) * 10)
+    })
 }
 
 /// The words, with number words as digits: "five" → "5", "twenty five" → "25", "a
@@ -218,7 +262,18 @@ fn numbers(raw: &[&str]) -> Vec<Word> {
     while let Some(said) = raw.get(i) {
         let lower = said.to_lowercase();
         let next = raw.get(i + 1).map(|w| w.to_lowercase());
-        let (text, used) = if let Some(tens) = tens_word(&lower) {
+        let (text, used) = if lower == "do"
+            && !matches!(
+                next.as_deref(),
+                Some(
+                    "minute" | "minutes" | "min" | "second" | "seconds" | "sec" | "secs"
+                        | "hour" | "hours" | "hr" | "hrs" | "ghanta" | "ghante" | "percent"
+                        | "baje"
+                )
+            ) {
+            // "do" the verb ("kar do"), not the number two.
+            (lower, 1)
+        } else if let Some(tens) = tens_word(&lower) {
             match next
                 .as_deref()
                 .and_then(unit_word)
@@ -229,7 +284,7 @@ fn numbers(raw: &[&str]) -> Vec<Word> {
             }
         } else if let Some(unit) = unit_word(&lower) {
             (unit.to_string(), 1)
-        } else if lower == "hundred" {
+        } else if lower == "hundred" || lower == "sau" {
             // "a hundred", "one hundred": the word before was the count.
             if out.last().is_some_and(|w| w.text == "1" || w.text == "a") {
                 out.pop();
@@ -269,6 +324,20 @@ mod tests {
             .into_iter()
             .map(|w| w.text)
             .collect()
+    }
+
+    #[test]
+    fn urdu_number_words_are_digits() {
+        assert_eq!(
+            texts("paanch minute ka timer"),
+            ["5", "minute", "ka", "timer"]
+        );
+        assert_eq!(texts("saat baje"), ["7", "baje"]);
+        assert_eq!(texts("awaaz pachaas"), ["awaaz", "50"]);
+        assert_eq!(texts("ek sau"), ["100"]);
+        // "do" the verb stays a word; "do" before a unit is two.
+        assert_eq!(texts("band kar do"), ["band", "kar", "do"]);
+        assert_eq!(texts("do minute"), ["2", "minute"]);
     }
 
     #[test]

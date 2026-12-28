@@ -83,8 +83,10 @@ enum Sw {
     Glue,
 }
 
-const ON_WORDS: &[&str] = &["on", "enable", "activate", "start"];
-const OFF_WORDS: &[&str] = &["off", "disable", "deactivate", "stop"];
+const ON_WORDS: &[&str] = &["on", "enable", "activate", "start", "jalao", "jala", "jala do"];
+const OFF_WORDS: &[&str] = &[
+    "off", "disable", "deactivate", "stop", "band", "bujhao", "buja", "buja do",
+];
 const SWITCH_GLUE: &[&str] = &[
     "turn", "switch", "put", "set", "get", "keep", "mode", "phone", "screen", "back",
 ];
@@ -179,6 +181,8 @@ pub fn switched(subject: usize, on: bool) -> DirectCommand {
 enum Rg {
     Mode(&'static str),
     Verb,
+    /// A Hinglish verb ("silent karo"): the mode alone is unambiguous.
+    VerbH,
     Object,
     Glue,
 }
@@ -202,6 +206,8 @@ fn ringer(words: &[&str]) -> Option<DirectCommand> {
         ("change", Rg::Verb),
         ("turn", Rg::Verb),
         ("make", Rg::Verb),
+        ("karo", Rg::VerbH),
+        ("kar do", Rg::VerbH),
         ("phone", Rg::Object),
         ("mobile", Rg::Object),
         ("device", Rg::Object),
@@ -217,13 +223,15 @@ fn ringer(words: &[&str]) -> Option<DirectCommand> {
         _ => None,
     }))?;
     let has = |tag: Rg| found.iter().any(|(_, _, t)| *t == tag);
-    (has(Rg::Verb) && has(Rg::Object)).then_some(DirectCommand::DeviceControl { action })
+    ((has(Rg::Verb) && has(Rg::Object)) || has(Rg::VerbH))
+        .then_some(DirectCommand::DeviceControl { action })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Lk {
     Lock,
     Object,
+    Verb,
 }
 
 /// "Lock my phone", "lock the screen": "lock" first ("screen lock" is a setting).
@@ -234,12 +242,17 @@ fn lock(words: &[&str]) -> Option<DirectCommand> {
         ("screen", Lk::Object),
         ("device", Lk::Object),
         ("mobile", Lk::Object),
+        ("karo", Lk::Verb),
+        ("kar do", Lk::Verb),
     ];
     let found = scan(words, &[], &lex)?;
     let locks = found.iter().filter(|(_, _, t)| *t == Lk::Lock).count();
-    (found.first().map(|f| f.2) == Some(Lk::Lock)
+    let has = |tag: Lk| found.iter().any(|(_, _, t)| *t == tag);
+    // "lock my phone", or Hinglish object-first with its verb: "phone lock
+    // karo". Bare "screen lock" is a setting, not a command.
+    ((found.first().map(|f| f.2) == Some(Lk::Lock) || has(Lk::Verb))
         && locks == 1
-        && found.iter().any(|(_, _, t)| *t == Lk::Object))
+        && has(Lk::Object))
     .then_some(DirectCommand::DeviceControl {
         action: "lock_screen",
     })
@@ -265,6 +278,13 @@ fn media(words: &[&str]) -> Option<DirectCommand> {
         ("skip", Md::Action("media_next")),
         ("previous", Md::Action("media_previous")),
         ("go back", Md::Action("media_previous")),
+        ("band", Md::Action("media_pause")),
+        ("roko", Md::Action("media_pause")),
+        ("chalao", Md::Action("media_play")),
+        ("agla", Md::Action("media_next")),
+        ("pichla", Md::Action("media_previous")),
+        ("gana", Md::Object),
+        ("gaana", Md::Object),
         ("music", Md::Object),
         ("song", Md::Object),
         ("track", Md::Object),
@@ -317,6 +337,15 @@ fn volume_step(words: &[&str]) -> Option<DirectCommand> {
         ("louder", Vs::Louder),
         ("quieter", Vs::Softer),
         ("softer", Vs::Softer),
+        ("kam", Vs::Down),
+        ("ghatao", Vs::Down),
+        ("zyada", Vs::Up),
+        ("zada", Vs::Up),
+        ("badhayo", Vs::Up),
+        ("barhao", Vs::Up),
+        ("awaaz", Vs::Volume),
+        ("awaz", Vs::Volume),
+        ("aawaz", Vs::Volume),
         ("volume", Vs::Volume),
         ("sound", Vs::Volume),
         ("media volume", Vs::Volume),
@@ -358,6 +387,10 @@ fn set_volume(words: &[&str]) -> Option<DirectCommand> {
         ("volume", Lv::Volume),
         ("media volume", Lv::Volume),
         ("sound", Lv::Volume),
+        ("awaaz", Lv::Volume),
+        ("awaz", Lv::Volume),
+        ("aawaz", Lv::Volume),
+        ("rakho", Lv::Glue),
         ("set", Lv::Glue),
         ("change", Lv::Glue),
         ("put", Lv::Glue),
@@ -423,6 +456,8 @@ fn timer(words: &[&str]) -> Option<DirectCommand> {
         ("make", Tm::Glue),
         ("begin", Tm::Glue),
         ("run", Tm::Glue),
+        ("lagao", Tm::Glue),
+        ("laga do", Tm::Glue),
         ("new", Tm::Glue),
         ("of", Tm::Glue),
         ("on", Tm::Glue),
@@ -439,7 +474,7 @@ pub(super) fn unit(w: &str) -> Option<f64> {
     match w {
         "second" | "seconds" | "sec" | "secs" => Some(1.0),
         "minute" | "minutes" | "min" | "mins" => Some(60.0),
-        "hour" | "hours" | "hr" | "hrs" => Some(3600.0),
+        "hour" | "hours" | "hr" | "hrs" | "ghanta" | "ghante" => Some(3600.0),
         _ => None,
     }
 }
@@ -448,7 +483,7 @@ pub(super) fn unit(w: &str) -> Option<f64> {
 /// minutes", "an hour", "half an hour", "1 and a half hours", "a minute and a half".
 fn length_part(words: &[&str], i: usize) -> Option<(f64, usize)> {
     let at = |j: usize| words.get(j).copied().unwrap_or_default();
-    if at(i) == "half" {
+    if matches!(at(i), "half" | "aadha" | "aadhe") {
         if matches!(at(i + 1), "a" | "an") {
             return unit(at(i + 2)).map(|u| (u / 2.0, 3));
         }
@@ -522,6 +557,9 @@ fn alarm(words: &[&str]) -> Option<DirectCommand> {
     let lex = [
         ("alarm", Al::Alarm),
         ("wake", Al::Alarm),
+        ("jagao", Al::Alarm),
+        ("lagao", Al::Glue),
+        ("laga do", Al::Glue),
         ("set", Al::Glue),
         ("create", Al::Glue),
         ("make", Al::Glue),
@@ -537,7 +575,7 @@ fn alarm(words: &[&str]) -> Option<DirectCommand> {
 }
 
 /// Words that say which half of the day.
-const HALVES: [(&str, bool); 7] = [
+const HALVES: [(&str, bool); 11] = [
     ("am", false),
     ("pm", true),
     ("in the morning", false),
@@ -545,6 +583,10 @@ const HALVES: [(&str, bool); 7] = [
     ("in the evening", true),
     ("at night", true),
     ("tonight", true),
+    ("subah", false),
+    ("dopahar", true),
+    ("shaam", true),
+    ("raat", true),
 ];
 
 /// The one clock time the words give, 24-hour, with the words it took. A 12-hour time
@@ -599,7 +641,7 @@ pub fn clock(words: &[&str]) -> Option<((u32, u32), Vec<bool>)> {
             }
             let written_24 = hour == 0 || hour >= 13 || h.len() == 2 && h.starts_with('0');
             times.push((hour, minute, written_24, false));
-            let oclock = usize::from(at(i + 1) == "oclock");
+            let oclock = usize::from(matches!(at(i + 1), "oclock" | "baje"));
             take(i, 1 + oclock, &mut taken);
             i += 1 + oclock;
             continue;
@@ -629,7 +671,7 @@ pub fn clock(words: &[&str]) -> Option<((u32, u32), Vec<bool>)> {
             } else {
                 (0, 1)
             };
-            let oclock = usize::from(at(i + len) == "oclock");
+            let oclock = usize::from(matches!(at(i + len), "oclock" | "baje"));
             times.push((hour, minute, false, false));
             take(i, len + oclock, &mut taken);
             i += len + oclock;
@@ -667,7 +709,7 @@ enum Ask {
     Glue,
 }
 
-const ASKING: [&str; 10] = [
+const ASKING: [&str; 19] = [
     "what",
     "what's",
     "whats",
@@ -678,6 +720,15 @@ const ASKING: [&str; 10] = [
     "do you know",
     "which",
     "today",
+    "kya",
+    "hai",
+    "hain",
+    "batao",
+    "bata",
+    "kitne",
+    "baje",
+    "aaj",
+    "konsa",
 ];
 
 fn asked(words: &[&str], topics: &[&'static str], glue: &[&'static str]) -> bool {
@@ -691,14 +742,15 @@ fn asked(words: &[&str], topics: &[&'static str], glue: &[&'static str]) -> bool
 
 /// "What time is it?", "tell me the time", "time please".
 fn time(words: &[&str]) -> Option<DirectCommand> {
-    asked(words, &["time", "the time"], &[]).then_some(DirectCommand::GetTime {})
+    asked(words, &["time", "the time", "waqt", "kitne baje"], &[])
+        .then_some(DirectCommand::GetTime {})
 }
 
 /// "What's the date?", "what day is it today", "today's date".
 fn date(words: &[&str]) -> Option<DirectCommand> {
     asked(
         words,
-        &["date", "day", "today's date", "todays date"],
+        &["date", "day", "today's date", "todays date", "tareekh", "tarikh", "din"],
         &["today's", "todays", "of the week"],
     )
     .then_some(DirectCommand::GetDay {})
@@ -749,6 +801,10 @@ fn open_app(said: &Said) -> Option<DirectCommand> {
         ("open", Op::Open),
         ("launch", Op::Open),
         ("start", Op::Open),
+        ("kholo", Op::Open),
+        ("khol", Op::Open),
+        ("khol do", Op::Open),
+        ("chalao", Op::Open),
         ("app", Op::Glue),
         ("application", Op::Glue),
     ]
@@ -756,9 +812,11 @@ fn open_app(said: &Said) -> Option<DirectCommand> {
     .chain(APPS.iter().map(|a| (*a, Op::App)))
     .collect();
     let found = scan(&words, &[], &lex)?;
-    if found.first().map(|f| f.2) != Some(Op::Open)
-        || found.iter().filter(|f| f.2 == Op::Open).count() != 1
-    {
+    // The verb first ("open WhatsApp") or last, Hinglish order ("WhatsApp
+    // kholo"); exactly one verb and one named app either way.
+    let verb_at_an_end = found.first().map(|f| f.2) == Some(Op::Open)
+        || found.last().map(|f| f.2) == Some(Op::Open);
+    if !verb_at_an_end || found.iter().filter(|f| f.2 == Op::Open).count() != 1 {
         return None;
     }
     let mut apps = found.iter().filter(|f| f.2 == Op::App);
@@ -788,6 +846,86 @@ mod tests {
 
     fn device(action: &'static str) -> Option<DirectCommand> {
         Some(DirectCommand::DeviceControl { action })
+    }
+
+    #[test]
+    fn hinglish_switches_volume_and_ringer() {
+        for text in ["torch jalao", "torch on karo", "zara torch jala do"] {
+            assert_eq!(cmd(text), device("flashlight_on"), "{text}");
+        }
+        for text in ["torch band karo", "torch band kar do", "torch bujhao"] {
+            assert_eq!(cmd(text), device("flashlight_off"), "{text}");
+        }
+        assert_eq!(cmd("dnd on karo"), device("dnd_on"));
+        assert_eq!(cmd("silent karo"), device("ringer_silent"));
+        assert_eq!(cmd("phone silent kar do"), device("ringer_silent"));
+        assert_eq!(cmd("normal karo"), device("ringer_normal"));
+        assert_eq!(cmd("phone lock karo"), device("lock_screen"));
+        assert_eq!(cmd("awaaz kam karo"), device("volume_down"));
+        assert_eq!(cmd("volume zyada karo"), device("volume_up"));
+        assert_eq!(cmd("awaaz badhayo"), device("volume_up"));
+        assert_eq!(
+            cmd("awaaz pachaas kar do"),
+            Some(DirectCommand::SetVolume { level: 50 })
+        );
+        assert_eq!(cmd("gana band karo"), device("media_pause"));
+        assert_eq!(cmd("agla gana"), device("media_next"));
+        // Ambiguous or unsupported Hinglish still goes to the model.
+        for text in [
+            "band karo",
+            "kam karo",
+            "light on karo",
+            "wifi on karo",
+            "bluetooth band karo",
+            "brightness kam karo",
+            "battery kitni hai",
+            "torch kal jalana",
+        ] {
+            assert_eq!(cmd(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn hinglish_timer_alarm_time_and_apps() {
+        for (text, seconds) in [
+            ("paanch minute ka timer lagao", 300),
+            ("das minute timer laga do", 600),
+            ("do minute ka timer lagao", 120),
+            ("aadha ghanta timer lagao", 1800),
+        ] {
+            assert_eq!(
+                cmd(text),
+                Some(DirectCommand::SetTimer { seconds }),
+                "{text}"
+            );
+        }
+        for (text, hour, minute) in [
+            ("saat baje subah alarm lagao", 7, 0),
+            ("saat baje shaam alarm lagao", 19, 0),
+            ("mujhe chhe baje subah jagao", 6, 0),
+        ] {
+            assert_eq!(
+                cmd(text),
+                Some(DirectCommand::SetAlarm { hour, minute }),
+                "{text}"
+            );
+        }
+        assert_eq!(cmd("saat baje alarm lagao"), None);
+        for text in ["time kya hai", "waqt kya hai", "kitne baje hain"] {
+            assert_eq!(cmd(text), Some(DirectCommand::GetTime {}), "{text}");
+        }
+        assert_eq!(cmd("aaj kya tareekh hai"), Some(DirectCommand::GetDay {}));
+        for (text, name) in [
+            ("whatsapp kholo", "whatsapp"),
+            ("youtube khol do", "youtube"),
+            ("camera kholo", "camera"),
+        ] {
+            assert_eq!(
+                cmd(text),
+                Some(DirectCommand::OpenApplication { name: name.into() }),
+                "{text}"
+            );
+        }
     }
 
     #[test]
