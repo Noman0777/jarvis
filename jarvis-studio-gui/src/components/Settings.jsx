@@ -402,7 +402,7 @@ export default function Settings({
   );
   const [wakeWordOn, setWakeWordOn] = useState(sysInfo.wake_word !== false);
   const [ttsVoice, setTtsVoice] = useState(sysInfo.tts_voice ?? "");
-  const [speechLanguages, setSpeechLanguages] = useState(sysInfo.speech_languages || "en");
+  const [speechLanguages, setSpeechLanguages] = useState(sysInfo.speech_languages || "en-hi");
   const [handsFreeOn, setHandsFreeOn] = useState(sysInfo.hands_free === true);
   const [wakeSensitivity, setWakeSensitivity] = useState(
     normalizeWakeSensitivity(sysInfo.wake_sensitivity),
